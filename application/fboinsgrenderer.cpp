@@ -1,0 +1,156 @@
+#include "fboinsgrenderer.h"
+
+#include <QOpenGLFramebufferObject>
+#include <QQuickWindow>
+#include <QOpenGLFunctions_4_4_Core>
+
+#include "gmlibwrapper.h"
+#include "window.h"
+
+#include <scene/render/gmrendertarget.h>
+
+
+class QQuickFboInlineRenderTarget : public GMlib::RenderTarget {
+public:
+  QQuickFboInlineRenderTarget() { _gl.initializeOpenGLFunctions(); }
+  GLint _fbo;
+
+private:
+  mutable QOpenGLFunctions_4_4_Core _gl;
+
+  void doPrepare() const override {}
+  void doBind()    const override {_gl.glBindFramebuffer(GL_FRAMEBUFFER,_fbo);}
+  void doUnbind()  const override {_gl.glBindFramebuffer(GL_FRAMEBUFFER, 0x0);}
+  void doResize()        override {}
+};
+
+
+
+//****************************************************
+//  class GMlibInFboRenderer
+//****************************************************
+
+class GMlibInFboRenderer : public QQuickFramebufferObject::Renderer {
+public:
+  GMlibInFboRenderer();
+
+  QOpenGLFramebufferObject *createFramebufferObject(const QSize &size) override;
+
+  void render() override;
+  void synchronize(QQuickFramebufferObject *item) override;
+
+private:
+  QOpenGLFunctions_4_4_Core   _gl;
+  FboInSGRenderer*            _item;
+  QSize                       _size;
+  QQuickFboInlineRenderTarget _rt;
+  QString                     _camera_group_name;
+}; // End class GMlibInFboRenderer
+
+
+
+//****************************************************
+//  class GMlibInFboRenderer functions
+//****************************************************
+
+inline
+GMlibInFboRenderer::GMlibInFboRenderer() {
+  _gl.initializeOpenGLFunctions();
+}
+
+
+
+void GMlibInFboRenderer::render() {
+  if(!_camera_group_name.length()) return;
+
+  // Pick up the FBO set by the QQuickFrameBufferObject upon the render() call
+  _gl.glGetIntegerv(GL_FRAMEBUFFER_BINDING,&_rt._fbo);
+
+  // Prepare render and camera
+  GMlibWrapper::instance().render(_camera_group_name, QRect(QPoint(0,0),QSize(_size)), _rt);
+
+  // Throttle
+  update();
+}
+
+
+
+QOpenGLFramebufferObject* GMlibInFboRenderer::createFramebufferObject(const QSize &size) {
+  _size = size;
+  QOpenGLFramebufferObjectFormat format;
+  format.setAttachment(QOpenGLFramebufferObject::CombinedDepthStencil);
+  format.setSamples(4);
+  return new QOpenGLFramebufferObject(size, format);
+}
+
+
+
+void GMlibInFboRenderer::synchronize(QQuickFramebufferObject *item) {
+  _item = static_cast<FboInSGRenderer*>(item);
+  _camera_group_name = _item->cameraGroupName();
+}
+
+
+//****************************************************
+//  class FboInSGRenderer functions
+//****************************************************
+
+
+FboInSGRenderer::FboInSGRenderer() {
+  setAcceptedMouseButtons(Qt::AllButtons);
+  setFocus(true,Qt::ActiveWindowFocusReason);
+  setMirrorVertically(true);
+
+  connect( this, &QQuickItem::windowChanged,
+           this, &FboInSGRenderer::onWindowChanged );
+}
+
+
+const QString&
+FboInSGRenderer::cameraGroupName() const {
+  return _name;
+}
+
+
+void
+FboInSGRenderer::setCameraGroupName(const QString& name) {
+  _name = name;
+  update();
+}
+
+
+
+QQuickFramebufferObject::Renderer* FboInSGRenderer::createRenderer() const {
+    return new GMlibInFboRenderer();
+}
+
+
+
+void FboInSGRenderer::onWindowChanged(QQuickWindow* w) {
+  if(!w) return;
+  auto window = static_cast<Window*>(w);
+  connect( this,   &FboInSGRenderer::signKeyPressed,
+           window, &Window::signKeyPressed );
+  connect( this,   &FboInSGRenderer::signKeyReleased,
+           window, &Window::signKeyReleased );
+  connect( this,   &FboInSGRenderer::signMouseDoubleClicked,
+           window, &Window::signMouseDoubleClicked );
+  connect( this,   &FboInSGRenderer::signMouseMoved,
+           window, &Window::signMouseMoved );
+  connect( this,   &FboInSGRenderer::signMousePressed,
+           window, &Window::signMousePressed );
+  connect( this,   &FboInSGRenderer::signMouseReleased,
+           window, &Window::signMouseReleased );
+  connect( this,   &FboInSGRenderer::signWheelEventOccurred,
+           window, &Window::signWheelEventOccurred );
+}
+
+
+
+void FboInSGRenderer::keyPressEvent(QKeyEvent* event)          {emit signKeyPressed(_name,event);}
+void FboInSGRenderer::keyReleaseEvent(QKeyEvent* event)        {emit signKeyReleased(_name,event);}
+void FboInSGRenderer::mousePressEvent(QMouseEvent* event)      {emit signMousePressed(_name,event);}
+void FboInSGRenderer::mouseReleaseEvent(QMouseEvent* event)    {emit signMouseReleased(_name,event);}
+void FboInSGRenderer::mouseDoubleClickEvent(QMouseEvent* event){emit signMouseDoubleClicked(_name,event);}
+void FboInSGRenderer::mouseMoveEvent(QMouseEvent* event)       {emit signMouseMoved(_name,event);}
+void FboInSGRenderer::wheelEvent(QWheelEvent* event)           {emit signWheelEventOccurred(_name,event);}
